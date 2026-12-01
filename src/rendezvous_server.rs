@@ -93,6 +93,30 @@ struct TcpReg {
     id: Option<String>,
 }
 
+/// Sentinel Support: only technicians may START a connection. The app is public and has the
+/// server built in, so without this anyone could use this server (and its relay bandwidth) to
+/// connect between their own PCs. Customers only register and accept, which needs no key.
+/// SENTINEL_TECH_KEYS is a comma-separated list of secret technician keys; the client sends its
+/// key in the `token` field of PunchHoleRequest/RequestRelay. Unset or empty = no check.
+static TECH_KEYS: Lazy<Vec<String>> = Lazy::new(|| {
+    std::env::var("SENTINEL_TECH_KEYS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|k| k.trim().to_owned())
+        .filter(|k| k.len() >= 16)
+        .collect()
+});
+
+fn is_technician(token: &str) -> bool {
+    if TECH_KEYS.is_empty() {
+        return true;
+    }
+    let token = token.trim().as_bytes();
+    TECH_KEYS
+        .iter()
+        .any(|k| k.len() == token.len() && sodiumoxide::utils::memcmp(k.as_bytes(), token))
+}
+
 type Sender = mpsc::UnboundedSender<Data>;
 type Receiver = mpsc::UnboundedReceiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -560,6 +584,14 @@ impl RendezvousServer {
                     if let Some(sink) = sink.take() {
                         self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
+                    if !is_technician(&rf.token) {
+                        log::warn!(
+                            "Relay to {} refused from {}: not a technician (missing or wrong key)",
+                            rf.id,
+                            addr
+                        );
+                        return true;
+                    }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
@@ -779,6 +811,19 @@ impl RendezvousServer {
         ws: bool,
     ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
         let mut ph = ph;
+        if !is_technician(&ph.token) {
+            log::warn!(
+                "Connection to {} refused from {}: not a technician (missing or wrong key)",
+                ph.id,
+                addr
+            );
+            let mut msg_out = RendezvousMessage::new();
+            msg_out.set_punch_hole_response(PunchHoleResponse {
+                failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
+                ..Default::default()
+            });
+            return Ok((msg_out, None));
+        }
         if !key.is_empty() && ph.licence_key != key {
             log::warn!(
                 "Authentication failed from {} for peer {} - invalid key",
