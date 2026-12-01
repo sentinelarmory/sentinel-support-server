@@ -1,0 +1,6 @@
+# Sentinel Support hbbs: rustdesk-server 1.1.16 + registration over TCP/WebSocket.
+# Build the binary first: cargo build --release --bin hbbs
+FROM ubuntu:26.04
+COPY target/release/hbbs /usr/bin/hbbs
+WORKDIR /root
+ENTRYPOINT ["/usr/bin/hbbs"]
