@@ -1,35 +1,53 @@
-# RustDesk Server Program
+<p align="center">
+  <img src="media/banner.png" alt="Sentinel Support" width="100%">
+</p>
 
-[![build](https://github.com/rustdesk/rustdesk-server/actions/workflows/build.yaml/badge.svg)](https://github.com/rustdesk/rustdesk-server/actions/workflows/build.yaml)
+<p align="center">
+  <img alt="Server for Sentinel Support" src="https://img.shields.io/badge/server%20for-Sentinel%20Support-0B1A2E?style=for-the-badge">
+  <img alt="WebSocket registration" src="https://img.shields.io/badge/registration-WebSocket%20over%20443-00d4ff?style=for-the-badge">
+  <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/License-AGPL--3.0-ff5588?style=for-the-badge">
+</p>
 
-[**Download**](https://github.com/rustdesk/rustdesk-server/releases)
+# Sentinel Support server
 
-[**Manual**](https://rustdesk.com/docs/en/self-host/)
+The rendezvous server (`hbbs`) for [Sentinel Support](https://github.com/sentinelarmory/sentinel-support):
+the [RustDesk server](https://github.com/rustdesk/rustdesk-server) 1.1.16 with **one file changed**, so
+clients can register over WebSocket. That lets the whole system run through a single HTTPS tunnel, with
+no open ports.
 
-[**FAQ**](https://github.com/rustdesk/rustdesk/wiki/FAQ)
+> **Not affiliated with RustDesk or Purslane Tech.** Independent fork under the same AGPL-3.0 licence.
 
-[**How to migrate OSS to Pro**](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/installscript/#convert-from-open-source)
+## Why the change
 
-Self-host your own RustDesk server, it is free and open source.
+The open-source `hbbs` accepts device registration only over UDP. Over TCP or WebSocket it answers
+`NOT_SUPPORT` (registration over WebSocket is a RustDesk Server Pro feature). A client that can only reach
+its server through an HTTPS tunnel therefore never comes online. `src/rendezvous_server.rs` now:
 
-## How to build manually
+- accepts `RegisterPk` over TCP/WebSocket with the **same checks as UDP** (rate limits, uuid/key mismatch;
+  one shared `check_register_pk`), so a known ID cannot be taken over;
+- keeps that connection open, pings it with empty frames every 20 s (client keep-alive 60 s) and delivers
+  `PunchHole`, `RequestRelay` and `FetchLocalAddr` for that peer over it;
+- answers `OnlineRequest` over TCP/WebSocket;
+- takes the client IP from `CF-Connecting-IP` first (set by Cloudflare, cannot be forged by the client)
+  and keeps the proxy-side port, so every connection has its own address even when technician and
+  customer share one public IP.
 
-```bash
-cargo build --release
+The relay (`hbbr`) is unchanged; use the upstream image.
+
+## Run
+
+```sh
+cargo build --release --bin hbbs
+docker build -f Dockerfile.sentinel -t sentinel-support-hbbs .
 ```
 
-Three executables will be generated in target/release.
+A complete setup (hbbs + hbbr bound to `127.0.0.1`, reached only through a Cloudflare Tunnel at
+`wss://<host>/ws/id` and `/ws/relay`) is in the client repo:
+[`server/docker-compose.yml`](https://github.com/sentinelarmory/sentinel-support/blob/main/server/docker-compose.yml).
+Start `hbbs` with `-k _` so only clients that carry your server's public key are served.
 
-- hbbs - RustDesk ID/Rendezvous server
-- hbbr - RustDesk relay server
-- rustdesk-utils - RustDesk CLI utilities
+## Licence and credit
 
-You can find updated binaries on the [Releases](https://github.com/rustdesk/rustdesk-server/releases) page.
-
-If you want extra features, [RustDesk Server Pro](https://rustdesk.com/pricing.html) might suit you better.
-
-If you want to develop your own server, [rustdesk-server-demo](https://github.com/rustdesk/rustdesk-server-demo) might be a better and simpler start for you than this repo.
-
-## Installation
-
-Please follow this [doc](https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/)
+Based on [rustdesk-server](https://github.com/rustdesk/rustdesk-server), © Purslane Tech Pte. Ltd.,
+and everyone in its history. AGPL-3.0, see [LICENSE](LICENSE). Changes for Sentinel Support are
+© 2026 Sentinel, under the same licence.
