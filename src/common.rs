@@ -216,3 +216,25 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
     }
     Ok(())
 }
+/// Sentinel Support: only technicians may START a connection. The app is public and has the
+/// server built in, so without this anyone could use this server (and its relay bandwidth) to
+/// connect between their own PCs. Customers only register and accept, which needs no key.
+/// SENTINEL_TECH_KEYS is a comma-separated list of secret technician keys (16+ chars); the client
+/// sends its key in the `token` field of PunchHoleRequest/RequestRelay. Unset = no check.
+pub fn is_technician(token: &str) -> bool {
+    static TECH_KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let keys = TECH_KEYS.get_or_init(|| {
+        std::env::var("SENTINEL_TECH_KEYS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|k| k.trim().to_owned())
+            .filter(|k| k.len() >= 16)
+            .collect()
+    });
+    if keys.is_empty() {
+        return true;
+    }
+    let token = token.trim().as_bytes();
+    keys.iter()
+        .any(|k| k.len() == token.len() && sodiumoxide::utils::memcmp(k.as_bytes(), token))
+}

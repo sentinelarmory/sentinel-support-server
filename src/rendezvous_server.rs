@@ -93,29 +93,7 @@ struct TcpReg {
     id: Option<String>,
 }
 
-/// Sentinel Support: only technicians may START a connection. The app is public and has the
-/// server built in, so without this anyone could use this server (and its relay bandwidth) to
-/// connect between their own PCs. Customers only register and accept, which needs no key.
-/// SENTINEL_TECH_KEYS is a comma-separated list of secret technician keys; the client sends its
-/// key in the `token` field of PunchHoleRequest/RequestRelay. Unset or empty = no check.
-static TECH_KEYS: Lazy<Vec<String>> = Lazy::new(|| {
-    std::env::var("SENTINEL_TECH_KEYS")
-        .unwrap_or_default()
-        .split(',')
-        .map(|k| k.trim().to_owned())
-        .filter(|k| k.len() >= 16)
-        .collect()
-});
-
-fn is_technician(token: &str) -> bool {
-    if TECH_KEYS.is_empty() {
-        return true;
-    }
-    let token = token.trim().as_bytes();
-    TECH_KEYS
-        .iter()
-        .any(|k| k.len() == token.len() && sodiumoxide::utils::memcmp(k.as_bytes(), token))
-}
+use crate::common::is_technician;
 
 type Sender = mpsc::UnboundedSender<Data>;
 type Receiver = mpsc::UnboundedReceiver<Data>;

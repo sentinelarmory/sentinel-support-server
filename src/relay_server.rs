@@ -32,6 +32,8 @@ type Usage = (usize, usize, usize, usize);
 
 lazy_static::lazy_static! {
     static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
+    // Sentinel Support: whether the waiting side of a relay uuid carried a technician key.
+    static ref WAITING_TECH: Mutex<HashMap<String, bool>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
@@ -432,8 +434,20 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     return;
                 }
                 if !rf.uuid.is_empty() {
+                    let tech = crate::common::is_technician(&rf.token);
                     let mut peer = PEERS.lock().await.remove(&rf.uuid);
                     if let Some(peer) = peer.as_mut() {
+                        // Sentinel Support: relay only sessions started by a technician, so the
+                        // public app (or a custom program) cannot use this relay on its own.
+                        let waiting_tech = WAITING_TECH.lock().await.remove(&rf.uuid);
+                        if !(tech || waiting_tech.unwrap_or(false)) {
+                            log::warn!(
+                                "Relay {} from {} refused: neither side is a technician",
+                                rf.uuid,
+                                addr
+                            );
+                            return;
+                        }
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
                         USAGE.write().await.insert(id.clone(), Default::default());
@@ -451,9 +465,11 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                         USAGE.write().await.remove(&id);
                     } else {
                         log::info!("New relay request {} from {}", rf.uuid, addr);
+                        WAITING_TECH.lock().await.insert(rf.uuid.clone(), tech);
                         PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
                         sleep(30.).await;
                         PEERS.lock().await.remove(&rf.uuid);
+                        WAITING_TECH.lock().await.remove(&rf.uuid);
                     }
                 }
             }
